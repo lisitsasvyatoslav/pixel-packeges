@@ -1,0 +1,38 @@
+{
+  "name": "dot-matrix-display",
+  "version": "1.0.0",
+  "description": "React: dot-matrix display for text, emoji, and images (circle/rect canvas)",
+  "type": "module",
+  "main": "./dist/dot-matrix-display.umd.cjs",
+  "module": "./dist/dot-matrix-display.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/dot-matrix-display.js",
+      "require": "./dist/dot-matrix-display.umd.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1"
+  },
+  "dependencies": {
+    "gifuct-js": "^2.1.2"
+  }
+}
