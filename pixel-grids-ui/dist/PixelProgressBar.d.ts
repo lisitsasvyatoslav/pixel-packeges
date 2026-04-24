@@ -1,3 +1,4 @@
+import type { PixelGridExportHandle } from './pixelGridExportHandle';
 export type PixelProgressBarProps = {
     /** Заполнение, 0–100 (игнорируется в режиме loading) */
     value: number;
@@ -16,13 +17,22 @@ export type PixelProgressBarProps = {
     /** Зацикливать анимацию (по умолчанию true) */
     loadingLoop?: boolean;
     /**
+     * Сколько RAF-кадров на один шаг фазы глитча при `loading` (больше — реже мерцание).
+     * По умолчанию берётся из библиотечного дефолта (~48).
+     */
+    loadingGlitchFrameStride?: number;
+    /**
      * `true` — три уровня яркости и глитч у кончика полоски.
      * `false` — как раньше: залито одним `fillColor`, незалито выкл (без полупрозрачных точек).
      * @default true
      */
     tipGlitchTiers?: boolean;
+    /**
+     * Незаполненные ячейки как у PixelInvaders (`PIXEL_OFF`), без полупрозрачного ghost.
+     */
+    neutralOffPixels?: boolean;
     className?: string;
     'aria-label'?: string;
 };
 /** Пиксельная полоса прогресса: слева направо по колонкам. */
-export declare function PixelProgressBar({ value, rows, cols, cellSize, fillColor, loading, loadingDuration, loadingLoop, tipGlitchTiers, className, 'aria-label': ariaLabel, }: PixelProgressBarProps): import("react/jsx-runtime").JSX.Element;
+export declare const PixelProgressBar: import("react").ForwardRefExoticComponent<PixelProgressBarProps & import("react").RefAttributes<PixelGridExportHandle>>;

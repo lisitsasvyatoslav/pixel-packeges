@@ -9,12 +9,8 @@ import {
   ROWS,
   COLS_GRID8,
   ROWS_GRID8,
-  WIDE_ROWS,
-  WIDE_VERT_OFFSET,
   WIDE_SPACESHIP_COL_OFFSET,
   WIDE_INVADER_ROW_OFFSET,
-  BLASTER_ROW_OFFSET,
-  getInvaderRowOffset,
 } from './constants'
 
 /** Пиксели бластера относительно левого верхнего угла (col, row). */
@@ -30,6 +26,32 @@ export const GRID1_FILLED: [number, number][] = [
   [6, 3], [6, 4], [6, 5], [6, 6], [7, 4], [7, 5], [8, 4], [8, 5],
 ]
 
+/** Корабль 6×6 на широкой сетке; координаты [col, row] 1-based внутри 6×6. */
+export const SPACESHIP_6X6_FILLED: [number, number][] = [
+  [1, 2],
+  [1, 5],
+  [2, 2],
+  [2, 3],
+  [2, 4],
+  [2, 5],
+  [3, 1],
+  [3, 2],
+  [3, 3],
+  [3, 4],
+  [3, 5],
+  [3, 6],
+  [4, 1],
+  [4, 2],
+  [4, 3],
+  [4, 4],
+  [4, 5],
+  [4, 6],
+  [5, 3],
+  [5, 4],
+  [6, 3],
+  [6, 4],
+]
+
 export const GRID2_FILLED: [number, number][] = [
   [4, 4], [4, 5], [5, 4], [5, 5], [6, 4], [6, 5],
 ]
@@ -38,6 +60,35 @@ export const GRID3_FILLED: [number, number][] = [
   [1, 1], [1, 4], [2, 2], [2, 3], [2, 4], [2, 6], [3, 2], [3, 4], [3, 5], [3, 6],
   [4, 1], [4, 2], [4, 3], [4, 4], [4, 5], [5, 1], [5, 2], [5, 3], [5, 4], [5, 5],
   [6, 2], [6, 4], [6, 5], [6, 6], [7, 2], [7, 3], [7, 4], [7, 6], [8, 1], [8, 4],
+]
+
+/** Живой инвейдер, до 7 колонок; координаты [col, row] 1-based. Взрыв по-прежнему GRID4/GRID5. */
+export const INVADER_7COL_FILLED: [number, number][] = [
+  [1, 1],
+  [1, 4],
+  [2, 2],
+  [2, 3],
+  [2, 4],
+  [2, 6],
+  [3, 2],
+  [3, 4],
+  [3, 5],
+  [3, 6],
+  [4, 1],
+  [4, 2],
+  [4, 3],
+  [4, 4],
+  [4, 5],
+  [5, 2],
+  [5, 4],
+  [5, 5],
+  [5, 6],
+  [6, 2],
+  [6, 3],
+  [6, 4],
+  [6, 6],
+  [7, 1],
+  [7, 4],
 ]
 
 export const GRID4_FILLED: [number, number][] = [
@@ -109,30 +160,38 @@ export function getGrid8PixelData(color: string): (string | null)[] {
 /**
  * Строит массив пикселей для широкой сетки: корабль слева, invaders справа, бластер.
  * @param wideCols — число колонок по горизонтали (по умолчанию 127).
- * @param target — при длине wideCols*WIDE_ROWS буфер переиспользуется (без новой аллокации).
+ * @param wideRows — число строк по вертикали.
+ * @param vertOffset — базовый сдвиг для 8-строчной полосы спрайтов.
+ * @param blasterBaseRow — базовая строка бластера (без `blasterRowOffset`).
+ * @param getInvaderRowOffset — доп. сдвиг по строке для инвейдера по `id`.
+ * @param target — при длине wideCols*wideRows буфер переиспользуется (без новой аллокации).
  */
 export function getWideGridPixelData(
   color: string,
-  spaceshipFilled: [number, number][],
-  grid3Filled: [number, number][],
-  grid4Filled: [number, number][],
-  grid5Filled: [number, number][],
+  spaceshipFilled: readonly [number, number][],
+  grid3Filled: readonly [number, number][],
+  grid4Filled: readonly [number, number][],
+  grid5Filled: readonly [number, number][],
   blasterCol: number | null,
   invaders: WideInvader[],
   spaceshipRowOffset: number,
   blasterRowOffset: number,
   wideCols: number,
+  wideRows: number,
+  vertOffset: number,
+  blasterBaseRow: number,
+  getInvaderRowOffset: (id: number) => number,
   target?: (string | null)[]
 ): (string | null)[] {
-  const len = wideCols * WIDE_ROWS
+  const len = wideCols * wideRows
   const out =
     target && target.length === len ? target : new Array<string | null>(len)
   out.fill(null)
 
   for (const [col1, row1] of spaceshipFilled) {
     const col = (col1 - 1) + WIDE_SPACESHIP_COL_OFFSET
-    const row = (row1 - 1) + WIDE_VERT_OFFSET + spaceshipRowOffset
-    if (row >= 0 && row < WIDE_ROWS && col >= 0 && col < wideCols) {
+    const row = (row1 - 1) + vertOffset + spaceshipRowOffset
+    if (row >= 0 && row < wideRows && col >= 0 && col < wideCols) {
       out[row * wideCols + col] = color
     }
   }
@@ -147,8 +206,9 @@ export function getWideGridPixelData(
           : grid5Filled
     for (const [col1, row1] of invaderFilled) {
       const col = inv.col + (col1 - 1)
-      const row = (row1 - 1) + WIDE_VERT_OFFSET + WIDE_INVADER_ROW_OFFSET + rowOff
-      if (row >= 0 && row < WIDE_ROWS && col >= 0 && col < wideCols) {
+      const row =
+        (row1 - 1) + vertOffset + WIDE_INVADER_ROW_OFFSET + rowOff
+      if (row >= 0 && row < wideRows && col >= 0 && col < wideCols) {
         out[row * wideCols + col] = color
       }
     }
@@ -157,8 +217,8 @@ export function getWideGridPixelData(
   if (blasterCol !== null) {
     for (const [dx, dy] of BLASTER_PIXELS) {
       const col = blasterCol + dx
-      const row = BLASTER_ROW_OFFSET + blasterRowOffset + dy
-      if (row >= 0 && row < WIDE_ROWS && col >= 0 && col < wideCols) {
+      const row = blasterBaseRow + blasterRowOffset + dy
+      if (row >= 0 && row < wideRows && col >= 0 && col < wideCols) {
         out[row * wideCols + col] = color
       }
     }

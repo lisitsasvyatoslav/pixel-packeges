@@ -22,7 +22,8 @@ export declare function getGrid7PixelData(color: string): (string | null)[];
 export declare function getGrid8PixelData(color: string): (string | null)[];
 /**
  * Строит массив пикселей для широкой сетки: корабль слева, invaders справа, бластер.
- * @param wideCols — число колонок по горизонтали (по умолчанию 127).
- * @param target — при длине wideCols*WIDE_ROWS буфер переиспользуется (без новой аллокации).
+ * @param wideCols — число колонок по горизонтали.
+ * @param wideRows — число строк сетки (8…96).
+ * @param target — при длине wideCols*wideRows буфер переиспользуется (без новой аллокации).
  */
-export declare function getWideGridPixelData(color: string, spaceshipFilled: [number, number][], grid3Filled: [number, number][], grid4Filled: [number, number][], grid5Filled: [number, number][], blasterCol: number | null, invaders: WideInvader[], spaceshipRowOffset: number, blasterRowOffset: number, wideCols: number, target?: (string | null)[]): (string | null)[];
+export declare function getWideGridPixelData(color: string, spaceshipFilled: [number, number][], grid3Filled: [number, number][], grid4Filled: [number, number][], grid5Filled: [number, number][], blasterCol: number | null, invaders: WideInvader[], spaceshipRowOffset: number, blasterRowOffset: number, wideCols: number, wideRows: number, target?: (string | null)[]): (string | null)[];

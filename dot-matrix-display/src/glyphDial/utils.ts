@@ -2,6 +2,27 @@ export function clamp01(n: number) {
   return Math.min(1, Math.max(0, n))
 }
 
+/**
+ * Масштаб пятна spot-halftone: яркость tPix ∈ [0,1], r = t^exponent * maxScale.
+ * Возвращает 0, если ниже minScale (ячейку не рисуем как «вкл»).
+ */
+export function spotHalftoneScaleFromIntensity(
+  tPix: number,
+  exponent: number,
+  minScale: number,
+  maxScale: number
+): number {
+  const t = clamp01(tPix)
+  const exp = Math.max(0.08, Math.min(4, exponent))
+  const maxS = Math.max(
+    Math.max(0, minScale) + 1e-5,
+    Math.min(1, maxScale)
+  )
+  const minS = Math.max(0, Math.min(minScale, maxS - 1e-5))
+  const r = Math.pow(t, exp) * maxS
+  return r < minS ? 0 : r
+}
+
 export function getDefaultContentPadding(w: number, h: number): number {
   return Math.round(Math.min(w, h) * 0.04)
 }

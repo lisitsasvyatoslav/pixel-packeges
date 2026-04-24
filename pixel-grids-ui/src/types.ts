@@ -17,3 +17,17 @@ export type WideGridState = {
   /** Счётчик кадров (для инкрементальной отрисовки canvas при переиспользуемом буфере). */
   frameSeq: number
 }
+
+/**
+ * Параметры коллизии бластер ↔ живой инвейдер в тех же координатах сетки, что и `getWideGridPixelData`.
+ */
+export type WideGridCollisionLayout = {
+  vertOffset: number
+  invaderExtraOffset: number
+  invaderMinR0: number
+  invaderMaxR0: number
+  blasterBaseRow: number
+  minBlasterDy: number
+  maxBlasterDy: number
+  getInvaderRowOffset: (id: number) => number
+}

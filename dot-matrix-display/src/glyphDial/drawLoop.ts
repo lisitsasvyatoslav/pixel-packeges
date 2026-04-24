@@ -3,7 +3,12 @@ import {
   type ImageSampleCanvasPool,
 } from './imageFrame'
 import type { Frame } from './types'
-import { clamp01, getDefaultContentPadding, parseCssColorToRgb } from './utils'
+import {
+  clamp01,
+  getDefaultContentPadding,
+  parseCssColorToRgb,
+  spotHalftoneScaleFromIntensity,
+} from './utils'
 
 /** Шум в «паразитной полосе» (детерминированно, без Math.random в rAF) */
 function bandNoiseHash(x: number, y: number, q: number): number {
@@ -38,6 +43,42 @@ export type GlyphDialDrawParams = {
   textEntranceRollBand?: boolean
   /** Длительность прохода полосы, мс (по умолчанию ~950) */
   textEntranceRollBandMs?: number
+  /**
+   * Построчное появление текста сверху вниз (дискретные строки). Имеет приоритет над
+   * `textEntranceRollBand`.
+   */
+  textEntranceRowReveal?: boolean
+  /** Длительность построчного появления, мс; если не задано — как у roll band */
+  textEntranceRowRevealMs?: number
+  /**
+   * Режим spot-halftone: яркость ячейки задаёт размер пятна (эллипс или квадрат), не прозрачность
+   * (тёмный фон + пятна pixelColor).
+   */
+  mapIntensityToDotRadius?: boolean
+  /** Доля зазора между пикселями от меньшей стороны ячейки (0.04…0.45). По умолчанию 0.2. */
+  pixelGapRatio?: number
+  /** Степень в формуле размера: r ∝ яркость^exponent (0.5 ≈ √, 1 — линейно). */
+  spotHalftoneSizeExponent?: number
+  /** Нижний порог масштаба пятна (не рисуем меньше). По умолчанию 0.04. */
+  spotHalftoneMinScale?: number
+  /** Масштаб при полной яркости (≤ 1). По умолчанию 0.98. */
+  spotHalftoneMaxScale?: number
+  /**
+   * Spot-halftone: не рисовать пятно, если яркость ячейки &lt; порога (0…1).
+   * Убирает мелкие точки на тёмном фоне; остаются крупные пятна на светлых участках.
+   */
+  spotHalftoneIntensityFloor?: number
+  /** Фон под сеткой: градиент как раньше или сплошной цвет. */
+  matrixBackgroundMode?: 'gradient' | 'solid'
+  /** Для matrixBackgroundMode === 'solid'. */
+  matrixSolidBackgroundColor?: string
+  /** Поворот сетки пикселей вокруг центра контента, градусы (только режим картинки/GIF, не текст). */
+  gridRotationDeg?: number
+  /**
+   * Пока true — продолжаем rAF, чтобы после асинхронного декода (видео/GIF с URL) подхватить кадры.
+   * Иначе первый кадр без кадров останавливает анимацию и холст не обновится.
+   */
+  pendingImageDecode?: boolean
 }
 
 export function startGlyphDialDrawLoop(
@@ -75,7 +116,10 @@ export function startGlyphDialDrawLoop(
   const cellH = innerH / params.rows
   const cellMin = Math.min(cellW, cellH)
   /** Единый зазор между пикселями (доля от ячейки), одинаковый по горизонтали и вертикали */
-  const gapRatio = 0.2
+  const gapRatio = Math.max(
+    0.04,
+    Math.min(0.45, params.pixelGapRatio ?? 0.2)
+  )
   const gapPx = cellMin * gapRatio
   /** Радиусы по X/Y: зазор между «кругами» тогда один и тот же (gapPx) по обеим осям */
   const dotRx = Math.max(0.25, (cellW - gapPx) / 2)
@@ -90,16 +134,31 @@ export function startGlyphDialDrawLoop(
   /** Цвет неактивного пикселя — как в сетке pixel-grids-ui (PIXEL_OFF), без оттенка pixelColor */
   const OFF_PIXEL_RGB = { r: 26, g: 26, b: 26 }
 
-  const bg = ctx.createRadialGradient(
-    cx,
-    cy,
-    Math.min(radiusX, radiusY) * 0.1,
-    cx,
-    cy,
-    Math.max(radiusX, radiusY) * 1.2
-  )
-  bg.addColorStop(0, '#0c0c0c')
-  bg.addColorStop(1, '#050505')
+  const matrixBgMode = params.matrixBackgroundMode ?? 'gradient'
+  const bgFillStyle: CanvasGradient | string =
+    matrixBgMode === 'solid'
+      ? (() => {
+          const rgb = parseCssColorToRgb(
+            params.matrixSolidBackgroundColor ?? '#000000'
+          )
+          return `rgb(${rgb.r},${rgb.g},${rgb.b})`
+        })()
+      : (() => {
+          const g = ctx.createRadialGradient(
+            cx,
+            cy,
+            Math.min(radiusX, radiusY) * 0.1,
+            cx,
+            cy,
+            Math.max(radiusX, radiusY) * 1.2
+          )
+          g.addColorStop(0, '#0c0c0c')
+          g.addColorStop(1, '#050505')
+          return g
+        })()
+
+  const contentCx = pad + innerW / 2
+  const contentCy = pad + innerH / 2
 
   const prefersReduced =
     typeof window !== 'undefined' &&
@@ -155,12 +214,23 @@ export function startGlyphDialDrawLoop(
     pixelShape: _pixelShape,
     scroll,
     scrollSpeed,
+    mapIntensityToDotRadius = false,
+    spotHalftoneSizeExponent = 0.5,
+    spotHalftoneMinScale = 0.04,
+    spotHalftoneMaxScale = 0.98,
+    spotHalftoneIntensityFloor = 0,
+    gridRotationDeg = 0,
+    pendingImageDecode = false,
   } = params
 
   const isGifAnimation = Boolean(imageFrames?.length)
   const isLiveGif = Boolean(gifImage && imageFrameOpts)
+  const hasRasterImage =
+    (isGifAnimation && Boolean(imageFrames?.length)) ||
+    isLiveGif ||
+    imageFrame != null
 
-  const fps = Math.max(1, Math.min(30, gifFps ?? 15))
+  const fps = Math.max(1, Math.min(60, gifFps ?? 15))
   const GIF_FRAME_MS = 1000 / fps
   const LIVE_GIF_SAMPLE_MS = Math.round(1000 / fps)
 
@@ -197,8 +267,24 @@ export function startGlyphDialDrawLoop(
 
   const ROLL_BAND_ROWS = 2
 
+  const textRowRevealEnabled =
+    Boolean(params.textEntranceRowReveal) && !prefersReduced
+  const textRowRevealMs = textRowRevealEnabled
+    ? Math.max(
+        450,
+        Math.min(
+          2200,
+          params.textEntranceRowRevealMs ??
+            params.textEntranceRollBandMs ??
+            950
+        )
+      )
+    : 0
+
   const textRollEnabled =
-    Boolean(params.textEntranceRollBand) && !prefersReduced
+    Boolean(params.textEntranceRollBand) &&
+    !textRowRevealEnabled &&
+    !prefersReduced
   const textRollMs = textRollEnabled
     ? Math.max(
         450,
@@ -247,8 +333,16 @@ export function startGlyphDialDrawLoop(
     } else {
       active = imageFrame ?? baseFrame
     }
-    const isText = !imageFrame && !imageFrames?.length
+    const isText = !hasRasterImage
     const rollElapsed = t - start
+    const rowRevealProgress =
+      !isText || textRowRevealMs <= 0
+        ? 1
+        : Math.min(1, rollElapsed / textRowRevealMs)
+    const visibleRows =
+      rowRevealProgress >= 1
+        ? rows
+        : Math.min(rows, Math.ceil(rowRevealProgress * rows - 1e-9))
     const rollProgress =
       !isText || textRollMs <= 0 ? 1 : Math.min(1, rollElapsed / textRollMs)
     const rollNoiseQ = Math.floor(rollElapsed / 42)
@@ -284,17 +378,39 @@ export function startGlyphDialDrawLoop(
       ctx.clip()
     }
 
-    ctx.fillStyle = bg
+    ctx.fillStyle = bgFillStyle
     ctx.fillRect(0, 0, w, h)
 
     const strip = active.stripCols
     const hasRgb = Boolean(active.rgb)
 
-    const rollBandTPix = (rawPix: number, gx: number, gy: number): number => {
-      if (rollProgress >= 1) return rawPix
-      if (gy < lead - ROLL_BAND_ROWS) return rawPix
-      if (gy < lead) return bandNoiseHash(gx, gy, rollNoiseQ)
-      return 0
+    const textEntranceTPix = (rawPix: number, gx: number, gy: number): number => {
+      if (textRowRevealMs > 0) {
+        if (rowRevealProgress >= 1) return rawPix
+        return gy < visibleRows ? rawPix : 0
+      }
+      if (textRollMs > 0) {
+        if (rollProgress >= 1) return rawPix
+        if (gy < lead - ROLL_BAND_ROWS) return rawPix
+        if (gy < lead) return bandNoiseHash(gx, gy, rollNoiseQ)
+        return 0
+      }
+      return rawPix
+    }
+
+    const spotHalftone =
+      mapIntensityToDotRadius &&
+      !hasRgb &&
+      !isText &&
+      (currentPixelShape === 'circle' || currentPixelShape === 'square')
+
+    const rotRad = (gridRotationDeg * Math.PI) / 180
+    const applyGridRot = !isText && Math.abs(rotRad) > 1e-6
+    if (applyGridRot) {
+      ctx.save()
+      ctx.translate(contentCx, contentCy)
+      ctx.rotate(rotRad)
+      ctx.translate(-contentCx, -contentCy)
     }
 
     const drawCellRect = (x: number, y: number, px: number, py: number) => {
@@ -315,7 +431,7 @@ export function startGlyphDialDrawLoop(
       }
     }
 
-    if (!hasRgb) {
+    if (!hasRgb && !spotHalftone) {
       ctx.fillStyle = offFillStr
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
@@ -326,7 +442,7 @@ export function startGlyphDialDrawLoop(
           const sx = (x + shift) % strip
           const idx = y * strip + sx
           const rawPix = (active.intensity[idx] ?? 0) / 255
-          const tPix = rollBandTPix(rawPix, x, y)
+          const tPix = textEntranceTPix(rawPix, x, y)
           if (tPix >= 0.01) continue
           drawCellRect(x, y, px, py)
         }
@@ -344,8 +460,39 @@ export function startGlyphDialDrawLoop(
         const sx = (x + shift) % strip
         const idx = y * strip + sx
         const rawPix = (active.intensity[idx] ?? 0) / 255
-        const tPix = rollBandTPix(rawPix, x, y)
-        if (!hasRgb && tPix < 0.01) continue
+        const tPix = textEntranceTPix(rawPix, x, y)
+        if (!hasRgb && tPix < 0.001) continue
+
+        if (spotHalftone) {
+          const intensityFloor = clamp01(spotHalftoneIntensityFloor)
+          if (tPix < intensityFloor) continue
+          const rScale = spotHalftoneScaleFromIntensity(
+            tPix,
+            spotHalftoneSizeExponent,
+            spotHalftoneMinScale,
+            spotHalftoneMaxScale
+          )
+          /* spot-halftone: полная насыщенность цвета пятна (как в макетах #70E0DD) */
+          const a = 1 * (0.65 + 0.35 * edgeFade)
+          if (a < 0.02 || rScale <= 0) continue
+          ctx.fillStyle = onFillStr
+          ctx.globalAlpha = a
+          if (currentPixelShape === 'circle') {
+            ctx.beginPath()
+            if (typeof ctx.ellipse === 'function') {
+              ctx.ellipse(px, py, dotRx * rScale, dotRy * rScale, 0, 0, Math.PI * 2)
+            } else {
+              const rr = Math.min(dotRx, dotRy) * rScale
+              ctx.arc(px, py, rr, 0, Math.PI * 2)
+            }
+            ctx.fill()
+          } else {
+            const side = dotS * rScale
+            ctx.fillRect(px - side / 2, py - side / 2, side, side)
+          }
+          ctx.globalAlpha = 1
+          continue
+        }
 
         const a = (offA + (onA - offA) * tPix) * (0.65 + 0.35 * edgeFade)
 
@@ -365,10 +512,23 @@ export function startGlyphDialDrawLoop(
       }
     }
 
+    if (applyGridRot) ctx.restore()
+
     ctx.restore()
 
-    const rollNeedsRaf = isText && textRollMs > 0 && rollElapsed < textRollMs
-    if (canScroll || isGifAnimation || isLiveGif || rollNeedsRaf) {
+    const entranceNeedsRaf =
+      isText &&
+      ((textRowRevealMs > 0 && rollElapsed < textRowRevealMs) ||
+        (textRollMs > 0 && rollElapsed < textRollMs))
+    const awaitingDecode =
+      pendingImageDecode && rollElapsed < 120_000
+    if (
+      canScroll ||
+      isGifAnimation ||
+      isLiveGif ||
+      entranceNeedsRaf ||
+      awaitingDecode
+    ) {
       raf = requestAnimationFrame(draw)
     }
   }

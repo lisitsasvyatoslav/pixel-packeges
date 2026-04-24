@@ -1,9 +1,17 @@
 import type { RefObject } from 'react';
 import type { Frame, ImageFit, ImageMode } from './types';
 import type { ImageFrameOptions } from './imageFrame';
+export type ImageMediaType = 'auto' | 'video';
+/** Прогресс декода видео в пиксели (`imageMediaType === 'video'`). */
+export type VideoPixelProgress = {
+    done: number;
+    total: number;
+};
 export type UseGlyphDialFramesParams = {
     text: string;
     imageSrc?: string;
+    /** `video` — `imageSrc` декодируется как видео (обычно blob: от загрузки файла). */
+    imageMediaType?: ImageMediaType;
     imageFit: ImageFit;
     imageThreshold: number;
     imageInvert: boolean;
@@ -18,6 +26,12 @@ export type UseGlyphDialFramesParams = {
     /** Текст один раз по центру, без повтора */
     textNoRepeat?: boolean;
     scrollGap: number;
+    /** Частота семпла видео в кадры (как gifFps у дисплея). */
+    gifFps?: number;
+    /** Ошибка декодирования видео или сброс (null). */
+    onMediaDecodeError?: (message: string | null) => void;
+    /** Прогресс покадровой обработки видео; `null` — не декодируем / готово / сброс. */
+    onVideoPixelProgress?: (progress: VideoPixelProgress | null) => void;
 };
 export type UseGlyphDialFramesOptions = {
     /** Ref to the <img> that the component renders for blob URL GIFs (so the browser animates it). */

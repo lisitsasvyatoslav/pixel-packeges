@@ -6,8 +6,16 @@ export type ImageFrameOptions = {
     invert: boolean;
     dither: ImageDither;
     mode: ImageMode;
+    /**
+     * Для видео: яркость ячейки ≈ линейная от cov (после invert), без «окна» mono вокруг adaptiveThr.
+     * Иначе при contain + светлых полях средняя яркость высокая → тёмный ролик в центре обнуляется → пустая сетка.
+     */
+    videoLinearLuma?: boolean;
 };
-export declare function loadImageBitmapFromSrc(src: string): Promise<ImageBitmap>;
+export type LoadImageBitmapFromSrcOptions = {
+    signal?: AbortSignal;
+};
+export declare function loadImageBitmapFromSrc(src: string, options?: LoadImageBitmapFromSrcOptions): Promise<ImageBitmap>;
 /** Пул canvas для live GIF — не создавать элемент на каждый кадр. */
 export type ImageSampleCanvasPool = {
     canvas: HTMLCanvasElement | null;

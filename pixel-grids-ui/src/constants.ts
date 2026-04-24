@@ -10,17 +10,16 @@ export const ROWS_GRID8 = 8
 
 /** Нижняя широкая сетка */
 export const WIDE_COLS = 127
+/** Высота сетки по умолчанию; фактическое значение задаётся пропом `wideRows` у `PixelInvaders`. */
 export const WIDE_ROWS = 16
-
-/** Вертикальный сдвиг для центрирования 8-строчных рисунков в WIDE_ROWS. */
-export const WIDE_VERT_OFFSET = (WIDE_ROWS - 8) / 2
 
 /** Сдвиг spaceship вправо на длинной сетке. */
 export const WIDE_SPACESHIP_COL_OFFSET = 2
-/** Цикл движения корабля вверх-вниз: смещение по строкам по фазам (0..7). */
+/** Устаревший цикл из 8 фаз (до динамического диапазона); оставлен как дефолт для хука. */
 export const SPACESHIP_ROW_OFFSETS = [0, 1, 2, 2, 1, 0, -1, -2]
+/** @deprecated Фаза корабля по вертикали привязана к шагу инвейдеров (`INVADER_MOVE_EVERY`) в `useWideGridAnimation`. */
 export const SPACESHIP_MOVE_EVERY_FRAMES = 48
-/** Сдвиг invader по вертикали: 0 = по центру (8 строк в 16). */
+/** Дополнительный сдвиг invader по вертикали (обычно 0). */
 export const WIDE_INVADER_ROW_OFFSET = 0
 
 /** Бластер: 3×2 пикселя. Старт — из середины справа корабля. */
@@ -28,8 +27,6 @@ export const BLASTER_WIDTH = 3
 export const BLASTER_HEIGHT = 2
 export const BLASTER_MOVE_EVERY = 1
 export const BLASTER_START_COL = 10
-export const BLASTER_ROW_OFFSET =
-  WIDE_VERT_OFFSET + (8 - BLASTER_HEIGHT) / 2
 
 export const INVADER_WIDTH = 8
 export const INVADER_MOVE_EVERY = 9
@@ -37,21 +34,11 @@ export const INVADER_GAP_COLS = 4
 export const INVADER_SPAWN_EVERY_FRAMES =
   (INVADER_WIDTH + INVADER_GAP_COLS) * INVADER_MOVE_EVERY
 
-/** Змейка: низ → середина → верх → середина (id % 4 → 0,1,2,3). */
-export const INVADER_ROW_BOTTOM =
-  (WIDE_ROWS - INVADER_WIDTH) - (WIDE_VERT_OFFSET + WIDE_INVADER_ROW_OFFSET)
-export const INVADER_ROW_MIDDLE = 1
-export const INVADER_ROW_TOP = -(WIDE_VERT_OFFSET + WIDE_INVADER_ROW_OFFSET) + 2
-export const INVADER_LANE_ROW_OFFSETS: [number, number, number, number] = [
-  INVADER_ROW_BOTTOM,
-  INVADER_ROW_MIDDLE,
-  INVADER_ROW_TOP,
-  INVADER_ROW_MIDDLE,
-]
-
-export function getInvaderRowOffset(id: number): number {
-  return INVADER_LANE_ROW_OFFSETS[id % 4]
-}
+/**
+ * Сколько горизонтальных шагов конвоя инвейдеров даёт одну фазу вертикали корабля (больше — медленнее качается).
+ * Настраивается пропом `invaderStepsPerSpaceshipPhase` у `PixelInvaders`.
+ */
+export const DEFAULT_INVADER_STEPS_PER_SPACESHIP_PHASE = 4
 
 /** Тайминги взрывов (ms). */
 export const EXPLODE_TO_5_MS = 120

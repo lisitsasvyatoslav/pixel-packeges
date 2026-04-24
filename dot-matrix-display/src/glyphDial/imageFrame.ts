@@ -1,5 +1,9 @@
 import type { Frame, ImageDither, ImageFit, ImageMode } from './types'
+import { createImageBitmapSafe } from './safeImageBitmap'
 import { clamp01 } from './utils'
+
+/** Семплинг картинки/GIF в матрицу: больше — детальнее, тяжелее CPU/RAM. */
+const MAX_IMAGE_SAMPLE_SIDE = 4096
 
 export type ImageFrameOptions = {
   fit: ImageFit
@@ -8,15 +12,113 @@ export type ImageFrameOptions = {
   invert: boolean
   dither: ImageDither
   mode: ImageMode
+  /**
+   * Для видео: яркость ячейки ≈ линейная от cov (после invert), без «окна» mono вокруг adaptiveThr.
+   * Иначе при contain + светлых полях средняя яркость высокая → тёмный ролик в центре обнуляется → пустая сетка.
+   */
+  videoLinearLuma?: boolean
 }
 
-export async function loadImageBitmapFromSrc(src: string): Promise<ImageBitmap> {
+export type LoadImageBitmapFromSrcOptions = {
+  signal?: AbortSignal
+}
+
+/** crossOrigin для чужого origin; для blob/data/того же origin не ставим — меньше сбоев decode. */
+function corsAnonymousNeeded(src: string): boolean {
+  if (typeof window === 'undefined') return false
+  if (src.startsWith('blob:') || src.startsWith('data:')) return false
+  try {
+    const u = new URL(src, window.location.href)
+    return u.origin !== window.location.origin
+  } catch {
+    return false
+  }
+}
+
+async function loadImageElementForBitmap(
+  src: string,
+  signal?: AbortSignal
+): Promise<HTMLImageElement> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
   const img = new Image()
   img.decoding = 'async'
-  img.crossOrigin = 'anonymous'
+  if (corsAnonymousNeeded(src)) {
+    img.crossOrigin = 'anonymous'
+  }
   img.src = src
-  await img.decode()
-  return await createImageBitmap(img)
+
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      img.removeEventListener('load', onLoad)
+      img.removeEventListener('error', onError)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const onLoad = () => {
+      cleanup()
+      resolve()
+    }
+    const onError = () => {
+      cleanup()
+      reject(
+        new Error(
+          'Изображение не загрузилось или формат не поддерживается.'
+        )
+      )
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+
+    signal?.addEventListener('abort', onAbort)
+
+    if (img.complete) {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        cleanup()
+        resolve()
+        return
+      }
+      cleanup()
+      reject(
+        new Error(
+          'Не удалось декодировать изображение (битый кадр или нулевой размер).'
+        )
+      )
+      return
+    }
+
+    img.addEventListener('load', onLoad, { once: true })
+    img.addEventListener('error', onError, { once: true })
+  })
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
+  if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    throw new Error(
+      'Не удалось декодировать изображение. Попробуйте другой файл или URL.'
+    )
+  }
+
+  try {
+    await img.decode()
+  } catch {
+    /* decode() иногда падает при гонках; createImageBitmap обычно всё равно работает */
+  }
+
+  return img
+}
+
+export async function loadImageBitmapFromSrc(
+  src: string,
+  options?: LoadImageBitmapFromSrcOptions
+): Promise<ImageBitmap> {
+  const img = await loadImageElementForBitmap(src, options?.signal)
+  return createImageBitmapSafe(img, img.naturalWidth, img.naturalHeight)
 }
 
 /** Пул canvas для live GIF — не создавать элемент на каждый кадр. */
@@ -41,8 +143,8 @@ export function createImageFrameFromImage(
     return { rows, cols, stripCols, intensity, rgb }
   }
   const os = 12
-  const W = Math.min(1400, Math.max(cols * os, 240))
-  const H = Math.min(1400, Math.max(rows * os, 240))
+  const W = Math.min(MAX_IMAGE_SAMPLE_SIDE, Math.max(cols * os, 240))
+  const H = Math.min(MAX_IMAGE_SAMPLE_SIDE, Math.max(rows * os, 240))
   let c: HTMLCanvasElement
   if (pool) {
     if (!pool.canvas || pool.w !== W || pool.h !== H) {
@@ -98,8 +200,8 @@ export function createImageFrameFromBitmap(
   if (typeof document === 'undefined') return { rows, cols, stripCols, intensity, rgb }
 
   const os = 12
-  const W = Math.min(1400, Math.max(cols * os, 240))
-  const H = Math.min(1400, Math.max(rows * os, 240))
+  const W = Math.min(MAX_IMAGE_SAMPLE_SIDE, Math.max(cols * os, 240))
+  const H = Math.min(MAX_IMAGE_SAMPLE_SIDE, Math.max(rows * os, 240))
 
   const c = document.createElement('canvas')
   c.width = W
@@ -208,21 +310,33 @@ function buildFrameFromImageData(
         }
         intensity[idx] = cov >= thr ? 255 : 0
       } else if (opts.mode === 'mono') {
-        const monoCenter = adaptiveThr
-        let t = clamp01((cov - (monoCenter - 0.3)) / 0.6)
-        if (opts.dither === 'bayer4') {
-          const d = bayer4[y & 3][x & 3] / 16
-          t = clamp01(t + (d - 0.5) * 0.12)
+        if (opts.videoLinearLuma) {
+          let t = clamp01(cov)
+          t = Math.pow(t, 0.88)
+          intensity[idx] = Math.round(t * 255)
+        } else {
+          const monoCenter = adaptiveThr
+          let t = clamp01((cov - (monoCenter - 0.3)) / 0.6)
+          if (opts.dither === 'bayer4') {
+            const d = bayer4[y & 3][x & 3] / 16
+            t = clamp01(t + (d - 0.5) * 0.12)
+          }
+          intensity[idx] = Math.round(Math.pow(t * t * (3 - 2 * t), 1.35) * 255)
         }
-        intensity[idx] = Math.round(Math.pow(t * t * (3 - 2 * t), 1.35) * 255)
       } else {
-        const scale = Math.max(1e-3, thr0)
-        let norm = clamp01(cov / scale)
-        if (opts.dither === 'bayer4') {
-          const d = bayer4[y & 3][x & 3] / 16
-          norm = clamp01(norm + (d - 0.5) * 0.18)
+        if (opts.videoLinearLuma) {
+          let t = clamp01(cov)
+          t = Math.pow(t, 0.88)
+          intensity[idx] = Math.round(t * 255)
+        } else {
+          const scale = Math.max(1e-3, thr0)
+          let norm = clamp01(cov / scale)
+          if (opts.dither === 'bayer4') {
+            const d = bayer4[y & 3][x & 3] / 16
+            norm = clamp01(norm + (d - 0.5) * 0.18)
+          }
+          intensity[idx] = Math.round(Math.pow(norm, 0.72) * 255)
         }
-        intensity[idx] = Math.round(Math.pow(norm, 0.72) * 255)
       }
       if (rgb) {
         const denom = aSum > 1e-6 ? aSum : 1
